@@ -1,7 +1,30 @@
 // API Configuration
-const API_URL = 'http://localhost:5000/todos'; // Should be exactly this
+const API_URL = 'http://localhost:5000/api';
+const TODOS_URL = `${API_URL}/todos`;
+const AUTH_URL = `${API_URL}/auth`;
 
-// DOM Elements
+// DOM Elements - Add new elements for auth
+const authModal = document.getElementById('authModal');
+const authModalTitle = document.getElementById('authModalTitle');
+const authError = document.getElementById('authError');
+const loginForm = document.getElementById('loginForm');
+const registerForm = document.getElementById('registerForm');
+const loginEmail = document.getElementById('loginEmail');
+const loginPassword = document.getElementById('loginPassword');
+const loginBtn = document.getElementById('loginBtn');
+const registerUsername = document.getElementById('registerUsername');
+const registerEmail = document.getElementById('registerEmail');
+const registerPassword = document.getElementById('registerPassword');
+const registerBtn = document.getElementById('registerBtn');
+const showRegister = document.getElementById('showRegister');
+const showLogin = document.getElementById('showLogin');
+const closeAuthModal = document.getElementById('closeAuthModal');
+const container = document.querySelector('.container');
+const userGreeting = document.getElementById('userGreeting');
+const logoutBtn = document.getElementById('logoutBtn');
+const darkModeToggle = document.getElementById('darkModeToggle');
+
+// Original DOM Elements
 const todoInput = document.getElementById('todoInput');
 const addBtn = document.getElementById('addBtn');
 const todoList = document.getElementById('todoList');
@@ -12,31 +35,23 @@ const error = document.getElementById('error');
 const emptyState = document.getElementById('emptyState');
 const searchInput = document.getElementById('searchInput');
 const clearSearch = document.getElementById('clearSearch');
-
-// Form inputs
 const prioritySelect = document.getElementById('prioritySelect');
 const dueDateInput = document.getElementById('dueDateInput');
 const categoryInput = document.getElementById('categoryInput');
-
-// Statistics
 const totalCount = document.getElementById('totalCount');
 const activeCount = document.getElementById('activeCount');
 const completedCount = document.getElementById('completedCount');
 const overdueCount = document.getElementById('overdueCount');
-
-// Action buttons
 const clearCompleted = document.getElementById('clearCompleted');
 const exportTodos = document.getElementById('exportTodos');
 const importTodos = document.getElementById('importTodos');
 const importBtn = document.getElementById('importBtn');
-
-// Modal elements
 const editModal = document.getElementById('editModal');
 const editTaskInput = document.getElementById('editTaskInput');
 const editPrioritySelect = document.getElementById('editPrioritySelect');
 const editDueDateInput = document.getElementById('editDueDateInput');
 const editCategoryInput = document.getElementById('editCategoryInput');
-const closeModal = document.getElementById('closeModal');
+const closeModalBtn = document.getElementById('closeModal');
 const cancelEdit = document.getElementById('cancelEdit');
 const saveEdit = document.getElementById('saveEdit');
 
@@ -46,14 +61,89 @@ let currentFilter = 'all';
 let currentPriorityFilter = 'all';
 let searchQuery = '';
 let editingTodoId = null;
+let currentUser = null;
+let authToken = null;
+let socket = null;
+let isDarkMode = localStorage.getItem('darkMode') === 'true';
 
 // Initialize application
 document.addEventListener('DOMContentLoaded', () => {
-    loadTodos();
+    checkAuthStatus();
+    setupAuthEventListeners();
     setupEventListeners();
-    loadFromLocalStorage();
     setMinDate();
+    applyDarkMode();
 });
+
+// Check if user is already logged in
+function checkAuthStatus() {
+    const token = localStorage.getItem('authToken');
+    const user = localStorage.getItem('currentUser');
+    
+    if (token && user) {
+        authToken = token;
+        currentUser = JSON.parse(user);
+        showApp();
+        connectWebSocket();
+        loadTodos();
+    } else {
+        showAuthModal();
+    }
+}
+
+// Setup authentication event listeners
+function setupAuthEventListeners() {
+    // Auth form toggling
+    showRegister.addEventListener('click', (e) => {
+        e.preventDefault();
+        loginForm.style.display = 'none';
+        registerForm.style.display = 'block';
+        authModalTitle.textContent = 'Create an Account';
+    });
+    
+    showLogin.addEventListener('click', (e) => {
+        e.preventDefault();
+        registerForm.style.display = 'none';
+        loginForm.style.display = 'block';
+        authModalTitle.textContent = 'Login to Your Account';
+    });
+    
+    // Auth actions
+    loginBtn.addEventListener('click', login);
+    registerBtn.addEventListener('click', register);
+    closeAuthModal.addEventListener('click', () => {
+        // Don't allow closing if not authenticated
+        if (!currentUser) return;
+        authModal.style.display = 'none';
+    });
+    
+    // Logout
+    logoutBtn.addEventListener('click', logout);
+    
+    // Dark mode toggle
+    darkModeToggle.addEventListener('click', toggleDarkMode);
+    
+    // Enter key for auth forms
+    loginEmail.addEventListener('keypress', (e) => {
+        if (e.key === 'Enter') login();
+    });
+    
+    loginPassword.addEventListener('keypress', (e) => {
+        if (e.key === 'Enter') login();
+    });
+    
+    registerUsername.addEventListener('keypress', (e) => {
+        if (e.key === 'Enter') register();
+    });
+    
+    registerEmail.addEventListener('keypress', (e) => {
+        if (e.key === 'Enter') register();
+    });
+    
+    registerPassword.addEventListener('keypress', (e) => {
+        if (e.key === 'Enter') register();
+    });
+}
 
 // Event Listeners Setup
 function setupEventListeners() {
@@ -96,7 +186,7 @@ function setupEventListeners() {
     importTodos.addEventListener('change', importData);
     
     // Modal
-    closeModal.addEventListener('click', closeEditModal);
+    closeModalBtn.addEventListener('click', closeEditModal);
     cancelEdit.addEventListener('click', closeEditModal);
     saveEdit.addEventListener('click', saveEditedTodo);
     
@@ -107,6 +197,203 @@ function setupEventListeners() {
     
     // Auto-save to local storage
     setInterval(saveToLocalStorage, 30000); // Save every 30 seconds
+    
+    // Setup drag and drop
+    setupDragAndDrop();
+}
+
+// Auth functions
+async function login() {
+    try {
+        const email = loginEmail.value.trim();
+        const password = loginPassword.value.trim();
+        
+        if (!email || !password) {
+            showAuthError('Please fill in all fields');
+            return;
+        }
+        
+        const response = await fetch(`${AUTH_URL}/login`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({ email, password })
+        });
+        
+        const data = await response.json();
+        
+        if (!response.ok) {
+            throw new Error(data.message || 'Login failed');
+        }
+        
+        // Save token and user data
+        authToken = data.token;
+        currentUser = {
+            _id: data._id,
+            username: data.username,
+            email: data.email
+        };
+        
+        localStorage.setItem('authToken', authToken);
+        localStorage.setItem('currentUser', JSON.stringify(currentUser));
+        
+        hideAuthError();
+        showApp();
+        connectWebSocket();
+        loadTodos();
+        
+    } catch (err) {
+        showAuthError(err.message || 'Login failed. Please try again.');
+    }
+}
+
+async function register() {
+    try {
+        const username = registerUsername.value.trim();
+        const email = registerEmail.value.trim();
+        const password = registerPassword.value.trim();
+        
+        if (!username || !email || !password) {
+            showAuthError('Please fill in all fields');
+            return;
+        }
+        
+        if (password.length < 6) {
+            showAuthError('Password must be at least 6 characters long');
+            return;
+        }
+        
+        const response = await fetch(`${AUTH_URL}/register`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({ username, email, password })
+        });
+        
+        const data = await response.json();
+        
+        if (!response.ok) {
+            throw new Error(data.message || 'Registration failed');
+        }
+        
+        // Save token and user data
+        authToken = data.token;
+        currentUser = {
+            _id: data._id,
+            username: data.username,
+            email: data.email
+        };
+        
+        localStorage.setItem('authToken', authToken);
+        localStorage.setItem('currentUser', JSON.stringify(currentUser));
+        
+        hideAuthError();
+        showApp();
+        connectWebSocket();
+        loadTodos();
+        
+    } catch (err) {
+        showAuthError(err.message || 'Registration failed. Please try again.');
+    }
+}
+
+function logout() {
+    // Clear local storage
+    localStorage.removeItem('authToken');
+    localStorage.removeItem('currentUser');
+    localStorage.removeItem('todoApp');
+    
+    // Reset state
+    authToken = null;
+    currentUser = null;
+    todos = [];
+    
+    // Disconnect socket
+    if (socket) {
+        socket.disconnect();
+        socket = null;
+    }
+    
+    // Show auth modal
+    showAuthModal();
+    hideApp();
+}
+
+function showAuthModal() {
+    authModal.style.display = 'flex';
+    container.style.display = 'none';
+}
+
+function showApp() {
+    authModal.style.display = 'none';
+    container.style.display = 'block';
+    userGreeting.textContent = `Hello, ${currentUser.username}`;
+}
+
+function hideApp() {
+    container.style.display = 'none';
+}
+
+function showAuthError(message) {
+    authError.textContent = message;
+    authError.style.display = 'block';
+}
+
+function hideAuthError() {
+    authError.style.display = 'none';
+}
+
+// WebSocket connection
+function connectWebSocket() {
+    if (!currentUser || socket) return;
+    
+    socket = io();
+    
+    // Join user's room
+    socket.emit('join', currentUser._id);
+    
+    // Listen for real-time updates
+    socket.on('todoUpdated', (updatedTodo) => {
+        const index = todos.findIndex(todo => todo._id === updatedTodo._id);
+        if (index !== -1) {
+            todos[index] = updatedTodo;
+            renderTodos();
+            updateStats();
+        }
+    });
+    
+    socket.on('todoCreated', (newTodo) => {
+        // Check if we already have this todo (prevent duplicates from our own actions)
+        const existingIndex = todos.findIndex(todo => todo._id === newTodo._id);
+        if (existingIndex === -1) {
+            todos.unshift(newTodo);
+            renderTodos();
+            updateStats();
+        }
+    });
+    
+    socket.on('todoDeleted', (deletedId) => {
+        todos = todos.filter(todo => todo._id !== deletedId);
+        renderTodos();
+        updateStats();
+    });
+}
+
+// Update all API calls to include authentication
+async function makeAuthenticatedRequest(url, options = {}) {
+    const defaultOptions = {
+        headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${authToken}`
+        }
+    };
+    
+    const mergedOptions = { ...defaultOptions, ...options };
+    
+    const response = await fetch(url, mergedOptions);
+    return response;
 }
 
 // API Functions
@@ -115,7 +402,7 @@ async function loadTodos() {
         showLoading(true);
         hideError();
         
-        const response = await fetch(API_URL);
+        const response = await makeAuthenticatedRequest(TODOS_URL);
         if (!response.ok) throw new Error('Failed to fetch todos');
         
         todos = await response.json();
@@ -161,11 +448,8 @@ async function addTodo() {
             category
         };
         
-        const response = await fetch(API_URL, {
+        const response = await makeAuthenticatedRequest(TODOS_URL, {
             method: 'POST',
-            headers: {
-                'Content-Type': 'application/json'
-            },
             body: JSON.stringify(todoData)
         });
         
@@ -198,11 +482,8 @@ async function addTodo() {
 
 async function toggleTodo(id, completed) {
     try {
-        const response = await fetch(`${API_URL}/${id}`, {
+        const response = await makeAuthenticatedRequest(`${TODOS_URL}/${id}`, {
             method: 'PUT',
-            headers: {
-                'Content-Type': 'application/json'
-            },
             body: JSON.stringify({ completed })
         });
         
@@ -240,7 +521,7 @@ async function deleteTodo(id) {
         showLoading(true);
         hideError();
         
-        const response = await fetch(`${API_URL}/${id}`, {
+        const response = await makeAuthenticatedRequest(`${TODOS_URL}/${id}`, {
             method: 'DELETE'
         });
         
@@ -261,11 +542,8 @@ async function deleteTodo(id) {
 
 async function updateTodo(id, updateData) {
     try {
-        const response = await fetch(`${API_URL}/${id}`, {
+        const response = await makeAuthenticatedRequest(`${TODOS_URL}/${id}`, {
             method: 'PUT',
-            headers: {
-                'Content-Type': 'application/json'
-            },
             body: JSON.stringify(updateData)
         });
         
@@ -344,7 +622,7 @@ function createTodoHTML(todo) {
     }
     
     return `
-        <li class="todo-item ${todo.completed ? 'completed' : ''}" data-id="${todo._id}">
+        <li class="todo-item ${todo.completed ? 'completed' : ''}" data-id="${todo._id}" draggable="true">
             <input type="checkbox" 
                    class="todo-checkbox" 
                    ${todo.completed ? 'checked' : ''} 
@@ -548,7 +826,7 @@ async function clearCompletedTodos() {
         
         // Delete all completed todos
         const deletePromises = completedTodos.map(todo => 
-            fetch(`${API_URL}/${todo._id}`, { method: 'DELETE' })
+            makeAuthenticatedRequest(`${TODOS_URL}/${todo._id}`, { method: 'DELETE' })
         );
         
         const responses = await Promise.all(deletePromises);
@@ -615,7 +893,7 @@ function importData(event) {
             // Clear current todos first
             if (todos.length > 0) {
                 const deletePromises = todos.map(todo => 
-                    fetch(`${API_URL}/${todo._id}`, { method: 'DELETE' })
+                    makeAuthenticatedRequest(`${TODOS_URL}/${todo._id}`, { method: 'DELETE' })
                 );
                 await Promise.all(deletePromises);
             }
@@ -630,11 +908,8 @@ function importData(event) {
                     category: todo.category || 'general'
                 };
                 
-                return fetch(API_URL, {
+                return makeAuthenticatedRequest(TODOS_URL, {
                     method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json'
-                    },
                     body: JSON.stringify(todoData)
                 });
             });
@@ -758,6 +1033,110 @@ function setMinDate() {
     editDueDateInput.min = today;
 }
 
+// Drag and drop functionality
+function setupDragAndDrop() {
+    todoList.addEventListener('dragstart', (e) => {
+        if (e.target.classList.contains('todo-item')) {
+            e.dataTransfer.setData('text/plain', e.target.dataset.id);
+            e.target.classList.add('dragging');
+        }
+    });
+    
+    todoList.addEventListener('dragend', (e) => {
+        if (e.target.classList.contains('todo-item')) {
+            e.target.classList.remove('dragging');
+        }
+    });
+    
+    todoList.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        const afterElement = getDragAfterElement(todoList, e.clientY);
+        const draggable = document.querySelector('.dragging');
+        if (draggable) {
+            if (afterElement == null) {
+                todoList.appendChild(draggable);
+            } else {
+                todoList.insertBefore(draggable, afterElement);
+            }
+        }
+    });
+    
+    todoList.addEventListener('drop', async (e) => {
+        e.preventDefault();
+        const id = e.dataTransfer.getData('text/plain');
+        const todoElements = Array.from(todoList.querySelectorAll('.todo-item:not(.dragging)'));
+        const newIndex = todoElements.findIndex(item => item.dataset.id === id);
+        
+        if (newIndex !== -1) {
+            try {
+                await makeAuthenticatedRequest(`${TODOS_URL}/${id}/order`, {
+                    method: 'PUT',
+                    body: JSON.stringify({ newOrder: newIndex })
+                });
+                
+                // Reload todos to get updated order from server
+                loadTodos();
+            } catch (err) {
+                showError('Failed to reorder todo');
+                console.error('Error reordering todo:', err);
+                // Reload to reset position if failed
+                loadTodos();
+            }
+        }
+    });
+}
+
+function getDragAfterElement(container, y) {
+    const draggableElements = [...container.querySelectorAll('.todo-item:not(.dragging)')];
+    
+    return draggableElements.reduce((closest, child) => {
+        const box = child.getBoundingClientRect();
+        const offset = y - box.top - box.height / 2;
+        
+        if (offset < 0 && offset > closest.offset) {
+            return { offset: offset, element: child };
+        } else {
+            return closest;
+        }
+    }, { offset: Number.NEGATIVE_INFINITY }).element;
+}
+
+// Dark mode functionality
+// Dark mode functionality
+function toggleDarkMode() {
+    isDarkMode = !isDarkMode;
+    localStorage.setItem('darkMode', isDarkMode);
+    applyDarkMode();
+}
+
+function applyDarkMode() {
+    if (isDarkMode) {
+        document.body.classList.add('dark-mode');
+        darkModeToggle.textContent = '☀️';
+        darkModeToggle.title = 'Switch to light mode';
+    } else {
+        document.body.classList.remove('dark-mode');
+        darkModeToggle.textContent = '🌙';
+        darkModeToggle.title = 'Switch to dark mode';
+    }
+}
+
+// Make sure to initialize dark mode on page load
+document.addEventListener('DOMContentLoaded', () => {
+    // ... your existing code ...
+    
+    // Initialize dark mode
+    isDarkMode = localStorage.getItem('darkMode') === 'true';
+    applyDarkMode();
+    
+    // Add event listener to dark mode toggle button
+    const darkModeToggle = document.getElementById('darkModeToggle');
+    if (darkModeToggle) {
+        darkModeToggle.addEventListener('click', toggleDarkMode);
+    }
+});
+
+
 // Keyboard Shortcuts
 document.addEventListener('keydown', (e) => {
     // Ctrl/Cmd + Enter to add todo or save edit
@@ -786,19 +1165,6 @@ document.addEventListener('keydown', (e) => {
         exportData();
     }
 });
-
-// Service Worker for offline support (optional)
-if ('serviceWorker' in navigator) {
-    window.addEventListener('load', () => {
-        navigator.serviceWorker.register('/sw.js')
-            .then((registration) => {
-                console.log('SW registered: ', registration);
-            })
-            .catch((registrationError) => {
-                console.log('SW registration failed: ', registrationError);
-            });
-    });
-}
 
 // Performance optimization: Debounce search
 const debouncedSearch = debounce(() => {

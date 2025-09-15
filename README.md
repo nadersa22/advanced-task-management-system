@@ -22,7 +22,7 @@ A simple full-stack TODO application built with Node.js, Express, MongoDB, and v
 
 ## Technologies Used
 
-- **Backend:** Node.js, Express.js, MongoDB, Mongoose
+- **Backend:** , Express.js, MongoDB, Mongoose
 - **Frontend:** HTML5, CSS3, Vanilla JavaScript
 - **Database:** MongoDB Atlas
 

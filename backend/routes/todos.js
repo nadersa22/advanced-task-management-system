@@ -1,41 +1,47 @@
-// routes/todos.js
 const express = require('express');
-const router = express.Router();
-const Todo = require('../models/Todo');
+const Todo = require('../models/todo');
+const { protect } = require('../middleware/auth');
 
-// GET /todos - Get all todos
-router.get('/', async (req, res) => {
+const router = express.Router();
+
+// Get all todos for a user
+router.get('/', protect, async (req, res) => {
     try {
-        const todos = await Todo.find();
+        const todos = await Todo.find({ user: req.user._id }).sort({ order: 1 });
         res.json(todos);
     } catch (error) {
         res.status(500).json({ message: error.message });
     }
 });
 
-// GET /todos/:id - Get single todo
-router.get('/:id', async (req, res) => {
+// Get a single todo
+router.get('/:id', protect, async (req, res) => {
     try {
-        const todo = await Todo.findById(req.params.id);
+        const todo = await Todo.findOne({ _id: req.params.id, user: req.user._id });
+        
         if (!todo) {
             return res.status(404).json({ message: 'Todo not found' });
         }
+        
         res.json(todo);
     } catch (error) {
         res.status(500).json({ message: error.message });
     }
 });
 
-// POST /todos - Create new todo
-router.post('/', async (req, res) => {
+// Create a new todo
+router.post('/', protect, async (req, res) => {
     try {
+        // Get the highest order value to place new todo at the end
+        const highestOrderTodo = await Todo.findOne({ user: req.user._id }).sort({ order: -1 });
+        const order = highestOrderTodo ? highestOrderTodo.order + 1 : 0;
+        
         const todo = new Todo({
-            task: req.body.task,
-            priority: req.body.priority,
-            dueDate: req.body.dueDate,
-            category: req.body.category
+            ...req.body,
+            user: req.user._id,
+            order: order
         });
-
+        
         const newTodo = await todo.save();
         res.status(201).json(newTodo);
     } catch (error) {
@@ -43,53 +49,83 @@ router.post('/', async (req, res) => {
     }
 });
 
-// PUT /todos/:id - Update todo
-router.put('/:id', async (req, res) => {
+// Update a todo
+router.put('/:id', protect, async (req, res) => {
     try {
-        const { task, completed, priority, dueDate, category } = req.body;
-        
-        // Only update fields that are provided
-        const updateFields = {};
-        if (task !== undefined) updateFields.task = task.trim();
-        if (completed !== undefined) updateFields.completed = completed;
-        if (priority !== undefined) updateFields.priority = priority;
-        if (dueDate !== undefined) updateFields.dueDate = dueDate;
-        if (category !== undefined) updateFields.category = category;
-        
-        const todo = await Todo.findByIdAndUpdate(
-            req.params.id,
-            updateFields,
-            { new: true, runValidators: true }
-        );
+        const todo = await Todo.findOne({ _id: req.params.id, user: req.user._id });
         
         if (!todo) {
             return res.status(404).json({ message: 'Todo not found' });
         }
         
-        res.json(todo);
-    } catch (error) {
-        if (error.name === 'ValidationError') {
-            return res.status(400).json({ 
-                message: 'Validation error', 
-                error: error.message 
-            });
-        }
-        res.status(500).json({ 
-            message: 'Error updating todo', 
-            error: error.message 
+        Object.keys(req.body).forEach(key => {
+            todo[key] = req.body[key];
         });
+        
+        const updatedTodo = await todo.save();
+        res.json(updatedTodo);
+    } catch (error) {
+        res.status(400).json({ message: error.message });
     }
 });
 
-// DELETE /todos/:id - Delete todo
-router.delete('/:id', async (req, res) => {
+// Update todo order (new endpoint)
+router.put('/:id/order', protect, async (req, res) => {
     try {
-        const todo = await Todo.findById(req.params.id);
+        const { newOrder } = req.body;
+        const todo = await Todo.findOne({ _id: req.params.id, user: req.user._id });
+        
         if (!todo) {
             return res.status(404).json({ message: 'Todo not found' });
         }
+        
+        // Update the order of all affected todos
+        if (newOrder < todo.order) {
+            // Moving up in the list
+            await Todo.updateMany(
+                { 
+                    user: req.user._id, 
+                    order: { $gte: newOrder, $lt: todo.order } 
+                },
+                { $inc: { order: 1 } }
+            );
+        } else if (newOrder > todo.order) {
+            // Moving down in the list
+            await Todo.updateMany(
+                { 
+                    user: req.user._id, 
+                    order: { $gt: todo.order, $lte: newOrder } 
+                },
+                { $inc: { order: -1 } }
+            );
+        }
+        
+        // Update the current todo's order
+        todo.order = newOrder;
+        await todo.save();
+        
+        res.json(todo);
+    } catch (error) {
+        res.status(400).json({ message: error.message });
+    }
+});
 
-        await Todo.deleteOne({ _id: req.params.id });
+// Delete a todo
+router.delete('/:id', protect, async (req, res) => {
+    try {
+        const todo = await Todo.findOne({ _id: req.params.id, user: req.user._id });
+        
+        if (!todo) {
+            return res.status(404).json({ message: 'Todo not found' });
+        }
+        
+        // Update order of remaining todos
+        await Todo.updateMany(
+            { user: req.user._id, order: { $gt: todo.order } },
+            { $inc: { order: -1 } }
+        );
+        
+        await Todo.deleteOne({ _id: req.params.id, user: req.user._id });
         res.json({ message: 'Todo deleted' });
     } catch (error) {
         res.status(500).json({ message: error.message });

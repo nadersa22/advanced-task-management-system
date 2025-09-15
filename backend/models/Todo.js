@@ -1,4 +1,3 @@
-// models/Todo.js
 const mongoose = require('mongoose');
 
 const todoSchema = new mongoose.Schema({
@@ -25,6 +24,15 @@ const todoSchema = new mongoose.Schema({
         type: String,
         trim: true,
         default: 'general'
+    },
+    user: {
+        type: mongoose.Schema.Types.ObjectId,
+        required: true,
+        ref: 'User'
+    },
+    order: {
+        type: Number,
+        default: 0
     }
 }, {
     timestamps: true
@@ -34,5 +42,6 @@ const todoSchema = new mongoose.Schema({
 todoSchema.index({ completed: 1 });
 todoSchema.index({ dueDate: 1 });
 todoSchema.index({ priority: 1 });
+todoSchema.index({ user: 1 });
 
 module.exports = mongoose.model('Todo', todoSchema);
