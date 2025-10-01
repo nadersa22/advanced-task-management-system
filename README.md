@@ -1,14 +1,14 @@
-# My TODO App
+# TaskSphere
 
-A simple full-stack TODO application built with Node.js, Express, MongoDB, and vanilla JavaScript.
+A simple full-stack task management application built with Node.js, Express, MongoDB, and vanilla JavaScript.
 
 ## Features
 
-- Add new todos
-- Mark todos as complete/incomplete
-- Delete todos
-- Filter todos (All/Active/Completed)
-- Clear all completed todos
+- Add new tasks
+- Mark tasks as complete/incomplete
+- Delete tasks
+- Filter tasks (All/Active/Completed)
+- Clear all completed tasks
 - Real-time statistics
 
 ## Setup Instructions
@@ -22,14 +22,15 @@ A simple full-stack TODO application built with Node.js, Express, MongoDB, and v
 
 ## Technologies Used
 
-- **Backend:** , Express.js, MongoDB, Mongoose
+- **Backend:** Node.js, Express.js, MongoDB, Mongoose
 - **Frontend:** HTML5, CSS3, Vanilla JavaScript
 - **Database:** MongoDB Atlas
 
 ## API Endpoints
 
-- GET /todos - Get all todos
-- POST /todos - Create new todo
-- PUT /todos/:id - Update todo
-- DELETE /todos/:id - Delete todo
-# advanced-task-management-system
+- **GET** `/todos` → Get all tasks
+- **POST** `/todos` → Create new task
+- **PUT** `/todos/:id` → Update task
+- **DELETE** `/todos/:id` → Delete task
+
+---
